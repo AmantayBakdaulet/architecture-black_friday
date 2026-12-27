@@ -1,0 +1,57 @@
+name: mongo-sharding
+
+x-mongod: &mongod
+  image: mongo:7.0
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "mongosh --port $${MONGO_PORT} --quiet --eval 'db.adminCommand(\"ping\").ok' | grep -q 1"]
+    interval: 5s
+    timeout: 5s
+    retries: 10
+
+services:
+  configSrv:
+    <<: *mongod
+    container_name: configSrv
+    environment: { MONGO_PORT: "27017" }
+    command: ["mongod", "--configsvr", "--replSet", "config_server", "--bind_ip_all", "--port", "27017", "--dbpath", "/data/db"]
+    volumes: [config-data:/data/db]
+
+  shard1:
+    <<: *mongod
+    container_name: shard1
+    environment: { MONGO_PORT: "27018" }
+    command: ["mongod", "--shardsvr", "--replSet", "shard1", "--bind_ip_all", "--port", "27018", "--dbpath", "/data/db"]
+    volumes: [shard1-data:/data/db]
+
+  shard2:
+    <<: *mongod
+    container_name: shard2
+    environment: { MONGO_PORT: "27019" }
+    command: ["mongod", "--shardsvr", "--replSet", "shard2", "--bind_ip_all", "--port", "27019", "--dbpath", "/data/db"]
+    volumes: [shard2-data:/data/db]
+
+  mongos_router:
+    <<: *mongod
+    container_name: mongos_router
+    environment: { MONGO_PORT: "27020" }
+    command: ["mongos", "--configdb", "config_server/configSrv:27017", "--bind_ip_all", "--port", "27020"]
+    depends_on:
+      configSrv: { condition: service_healthy }
+
+  pymongo_api:
+    container_name: pymongo_api
+    image: kazhem/pymongo_api:1.0.0
+    restart: unless-stopped
+    depends_on:
+      mongos_router: { condition: service_started }
+    ports:
+      - 8080:8080
+    environment:
+      MONGODB_URL: "mongodb://mongos_router:27020"
+      MONGODB_DATABASE_NAME: "somedb"
+
+volumes:
+  config-data:
+  shard1-data:
+  shard2-data:
